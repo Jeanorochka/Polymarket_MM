@@ -89,8 +89,9 @@ def smoke_test(app, worker):
 
 def include_docs(stage):
     (stage / "docs").mkdir()
-    for name in ("README.md", "README.ru.md", "README.zh-CN.md", "docs/BUILD.md",
-                 "docs/pair-en.png", "docs/pair-ru.png", "docs/pair-zh-CN.png"):
+    screenshots = [f"docs/{view}-{lang}.png" for view in ("books", "pair", "scanner")
+                   for lang in ("en", "ru", "zh-CN")]
+    for name in ("README.md", "README.ru.md", "README.zh-CN.md", "docs/BUILD.md", *screenshots):
         source = ROOT / name
         if source.is_symlink() or not source.is_file():
             raise ValueError(f"Expected regular documentation file: {name}")

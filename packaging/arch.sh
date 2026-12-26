@@ -15,7 +15,7 @@ ctest --test-dir "$build" --output-on-failure --timeout 150 --no-tests=error
 stage="$build/Polymarket_MM"
 mkdir -p "$stage" release
 scripts=(setup-trading.sh register-icon.sh)
-docs=(README.md README.ru.md README.zh-CN.md docs/BUILD.md docs/pair-{en,ru,zh-CN}.png ui/icon.png)
+docs=(README.md README.ru.md README.zh-CN.md docs/BUILD.md docs/{books,pair,scanner}-{en,ru,zh-CN}.png ui/icon.png)
 for source in "${scripts[@]}" "${docs[@]}"; do
     [[ -f "$source" && ! -L "$source" ]]
 done
