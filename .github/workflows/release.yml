@@ -1,0 +1,154 @@
+name: Polymarket_MM desktop release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    # GitHub only applies path filters to branch pushes, never tag pushes.
+    paths: [VERSION.txt]
+  workflow_dispatch:
+    inputs:
+      publish:
+        type: boolean
+        description: Publish a GitHub Release when all builds pass
+        required: true
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: polymarket-mm-release-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      number: ${{ steps.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: version
+        name: Validate version and tag
+        shell: bash
+        run: |
+          version="$(tr -d '\r\n' < VERSION.txt)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag does not match VERSION.txt" >&2
+            exit 1
+          fi
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    needs: version
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            target: Windows-x64
+            python: x64
+            extension: zip
+          - runner: macos-26
+            target: macOS-arm64
+            python: arm64
+            extension: dmg
+          - runner: macos-15-intel
+            target: macOS-x86_64
+            python: x64
+            extension: dmg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.python }}
+      - name: Install Qt downloader
+        run: python -m pip install --disable-pip-version-check aqtinstall==3.3.0
+      - name: Build, deploy Qt, bundle SDK, smoke-test and package
+        run: python packaging/desktop.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.target }}
+          path: release/Polymarket_MM-${{ needs.version.outputs.number }}-${{ matrix.target }}.${{ matrix.extension }}
+          compression-level: 0
+          if-no-files-found: error
+
+  arch:
+    needs: version
+    name: Arch-x86_64
+    runs-on: ubuntu-24.04
+    container: archlinux:base
+    timeout-minutes: 35
+    steps:
+      - name: Install Arch build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed git base-devel cmake ninja python \
+            qt6-base qt6-declarative qt6-websockets qt6-svg noto-fonts ttf-hack
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build with system Qt, run tests and package
+        run: bash packaging/arch.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-Arch-x86_64
+          path: release/Polymarket_MM-${{ needs.version.outputs.number }}-Arch-x86_64.tar.gz
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: [version, desktop, arch]
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: packages
+      - name: Check four packages and publish once
+        shell: bash
+        working-directory: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.number }}
+        run: |
+          tag="v$VERSION"
+          files=(
+            "Polymarket_MM-$VERSION-Windows-x64.zip"
+            "Polymarket_MM-$VERSION-macOS-arm64.dmg"
+            "Polymarket_MM-$VERSION-macOS-x86_64.dmg"
+            "Polymarket_MM-$VERSION-Arch-x86_64.tar.gz"
+          )
+          for file in "${files[@]}"; do
+            [[ -f "$file" && -s "$file" && ! -L "$file" ]]
+          done
+          sha256sum "${files[@]}" > SHA256SUMS
+          # Never attach binaries to an existing tag pointing at another commit.
+          existing="$(gh api "repos/$GH_REPO/git/matching-refs/tags/$tag" \
+            --jq '.[].ref')"
+          if grep -Fqx "refs/tags/$tag" <<< "$existing"; then
+            tagged="$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha)"
+            [[ "$tagged" == "$GITHUB_SHA" ]] || { echo "Tag already belongs to another commit." >&2; exit 1; }
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Release already exists. Existing files are unchanged."
+              exit 0
+            fi
+          fi
+          gh release create "$tag" "${files[@]}" SHA256SUMS \
+            --title "Polymarket_MM $VERSION" --target "$GITHUB_SHA" \
+            --notes "Compare two live order books, scan spreads or open up to 30 additional books. Review the price and size before confirming a live order. Windows x64 and macOS packages include the optional trading module. Windows is unsigned and macOS is not notarized. See the README for installation and Arch Linux dependencies."
