@@ -90,9 +90,10 @@ ColumnLayout {
                 id: chart
                 objectName: "depthChart"
                 width: parent.width
-                visible: !view.empty && parent.height >= 142
+                visible: !view.empty && parent.height >= 94
                 // Fit a whole number of rows between the chart and the footer.
-                readonly property real targetHeight: Math.min(190, Math.max(70, parent.height * 0.31))
+                readonly property real targetHeight: parent.height < 142 ? 52 :
+                    Math.min(190, Math.max(70, parent.height * 0.31))
                 readonly property int rowCount: Math.max(1, Math.round(
                     (parent.height - labels.height - targetHeight) / view.rowHeight))
                 height: visible ? parent.height - labels.height - rowCount * view.rowHeight : 0

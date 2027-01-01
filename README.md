@@ -12,6 +12,8 @@ Paste a Polymarket link and pick an outcome. Add a second link to compare two ma
 
 In this mode, the **0/30** button opens the current book in a separate window. Open up to **30 additional windows**, each with its own market and outcome.
 
+Each book has its own **trade tape**. The eye keeps tape A visible. A separate window follows its own selected outcome. Green rows show buys and red rows show sells for the selected outcome. Times are local. Click **Ⅱ** or scroll to inspect a trade, then click **▷** to return to the latest trades. The book keeps updating during a pause.
+
 ![One book in the main window and two separate windows with sample data](docs/books-en.png)
 
 <details>

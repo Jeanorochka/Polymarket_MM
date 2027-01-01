@@ -403,5 +403,18 @@
   "В ответе Polymarket нет списка сделок.": "Polymarket returned no trade list.",
   "Не удалось определить следующую страницу ленты сделок.": "Missing or inconsistent trade feed pagination.",
   "Polymarket повторил страницу сделок. Проверьте ленту позже.": "Polymarket repeated a page of trades. Try again later.",
-  "Не удалось прочитать время или рынок ни у одной сделки на странице.": "No trade on this page had both a valid time and a valid market."
+  "Не удалось прочитать время или рынок ни у одной сделки на странице.": "No trade on this page had both a valid time and a valid market.",
+  "Лента сделок": "Trade tape",
+  "Время": "Time",
+  "Пауза": "Paused",
+  "Нет потока": "No stream",
+  "К последним сделкам": "Jump to latest trades",
+  "Приостановить ленту": "Pause tape",
+  "Развернуть ленту": "Expand tape",
+  "Свернуть ленту": "Collapse tape",
+  "Загружаем сделки…": "Loading trades…",
+  "Ожидаем подключения к потоку сделок": "Waiting for the trade stream",
+  "История недоступна. Ждём новых сделок…": "History unavailable. Waiting for new trades…",
+  "Ждём сделок по этому исходу…": "Waiting for trades on this outcome…",
+  "<0,000001": "<0.000001"
 }

@@ -27,7 +27,7 @@ function(add_pmarbitrage_ui target)
     target_link_libraries(${target} PRIVATE marketdata Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
     qt_add_resources(${target} "views" PREFIX "/" FILES
         ui/TradeLedger.qml ui/CurrentOrders.qml ui/MarketPane.qml ui/PairPanel.qml ui/Segments.qml ui/SpreadChart.qml
-        ui/Main.qml ui/SpreadScanner.qml ui/ActionButton.qml ui/Glyph.qml ui/StartPanel.qml ui/Book.qml
+        ui/Main.qml ui/SpreadScanner.qml ui/ActionButton.qml ui/Glyph.qml ui/StartPanel.qml ui/Book.qml ui/TradeTape.qml
         ui/DepthChart.qml ui/MovablePopup.qml ui/TradePanel.qml ui/OrdersPanel.qml ui/OrderValue.qml signer.py setup-trading.sh
         ui/DepthSide.qml ui/MarketPicker.qml ui/OutcomeStyle.js ui/LanguageChoice.qml ui/en.json ui/zh-CN.json ui/icon.png)
 endfunction()
@@ -61,7 +61,7 @@ if(BUILD_TESTING AND NOT WIN32 AND NOT APPLE)
     qt_add_executable(marketresolver_test tests/marketresolver_test.cpp)
     target_link_libraries(marketresolver_test PRIVATE marketdata Qt6::Test)
     add_test(NAME markets COMMAND marketresolver_test)
-    foreach(component IN ITEMS pricehistory tradehistory trading_pair pairanalytics holdings spreadscanner)
+    foreach(component IN ITEMS tape pricehistory tradehistory trading_pair pairanalytics holdings spreadscanner)
         qt_add_executable(${component}_test tests/${component}_test.cpp)
         target_link_libraries(${component}_test PRIVATE marketdata Qt6::Test)
         add_test(NAME ${component} COMMAND ${component}_test)

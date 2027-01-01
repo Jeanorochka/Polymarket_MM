@@ -4,6 +4,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
+#include <QRegularExpression>
 #include <QUrlQuery>
 #include <QWebSocket>
 #include <algorithm>
@@ -83,6 +84,9 @@ OrderBook::OrderBook(QObject *parent, QNetworkAccessManager *network)
     m_watchdog.setSingleShot(true);
     m_render.setSingleShot(true);
     m_render.setInterval(60);
+    m_tapeRender.setSingleShot(true);
+    m_tapeRender.setInterval(60);
+    connect(&m_tapeRender, &QTimer::timeout, this, &OrderBook::tapeChanged);
     connect(&m_retry, &QTimer::timeout, this, &OrderBook::openStream);
     connect(&m_watchdog, &QTimer::timeout, this, &OrderBook::reconnect);
     connect(&m_render, &QTimer::timeout, this, &OrderBook::publish);
@@ -97,6 +101,7 @@ OrderBook::~OrderBook()
 {
     closeStream();
     cancelRequest();
+    cancelTape();
 }
 
 void OrderBook::setStatus(const QString &state, const QString &message)
@@ -112,10 +117,16 @@ void OrderBook::clear()
 {
     closeStream();
     cancelRequest();
+    cancelTape();
     m_poll.stop();
     m_retry.stop();
     m_retryMs = 1000;
     m_tokenId.clear();
+    m_tapeRender.stop();
+    m_needTape = true;
+    m_tapeHistoryFailed = false;
+    m_prints.clear();
+    m_tape.clear();
     m_buy.clear();
     m_sell.clear();
     m_bids.clear();
@@ -127,6 +138,7 @@ void OrderBook::clear()
     m_trade = -1;
     setStatus("idle", {});
     emit tokenIdChanged();
+    emit tapeChanged();
     emit bookChanged();
 }
 
@@ -186,8 +198,10 @@ void OrderBook::reconnect()
     // Do not publish any partially applied batch. Keep the last consistent
     // display while obtaining a replacement snapshot on a new subscription.
     const bool wasOpen = m_socket != nullptr;
-    if (m_streamReady)
+    if (m_streamReady) {
         cancelRequest();
+        m_needTape = true; // Reconcile any missing prints on the next WS snapshot.
+    }
     closeStream();
     if (wasOpen && !m_tokenId.isEmpty()) {
         m_retry.start(m_retryMs);
@@ -307,6 +321,7 @@ bool OrderBook::handleEvent(const QJsonObject &event)
         const int price = units(event.value("price"));
         if (price > 0)
             m_trade = price;
+        insertPrint(event);
     } else if (type == "tick_size_change") {
         const int tick = units(event.value("new_tick_size"));
         if (tick > 0)
@@ -355,8 +370,115 @@ bool OrderBook::applySnapshot(const QJsonObject &book, bool stream)
     } else {
         setStatus("polling", tr("Обновление по HTTP каждые 2 секунды"));
     }
+    if (m_needTape && (stream || !hasSnapshot()))
+        requestTape(book.value("market").toString().toLower());
     publish();
     return true;
+}
+
+void OrderBook::cancelTape()
+{
+    if (auto *reply = std::exchange(m_tapeReply, nullptr)) {
+        reply->disconnect(this);
+        reply->abort();
+        reply->deleteLater();
+    }
+}
+
+void OrderBook::requestTape(const QString &market)
+{
+    static const QRegularExpression valid("^0x[0-9a-f]{64}$");
+    if (!valid.match(market).hasMatch()) return;
+    cancelTape();
+    m_needTape = false;
+    m_tapeHistoryFailed = false;
+    QUrl url(QStringLiteral("https://data-api.polymarket.com/v2/trades"));
+    url.setQuery(QUrlQuery{{"condition", market}, {"taker_only", "true"}, {"limit", "200"}});
+    QNetworkRequest request(url);
+    request.setTransferTimeout(8000);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+    request.setRawHeader("Accept", "application/json");
+    m_tapeReply = m_http->get(request);
+    connect(m_tapeReply, &QNetworkReply::finished, this, [this, market, reply = m_tapeReply] {
+        reply->deleteLater();
+        if (reply != m_tapeReply) return;
+        m_tapeReply = nullptr;
+        const auto data = QJsonDocument::fromJson(reply->readAll()).object().value("data");
+        m_tapeHistoryFailed = reply->error() != QNetworkReply::NoError
+            || reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200
+            || !data.isArray();
+        if (!m_tapeHistoryFailed) {
+            // Reconcile one-to-one. Equal fills in a transaction may be genuine.
+            auto overlap = m_prints;
+            for (const auto &item : data.toArray()) {
+                const auto row = item.toObject();
+                if (row["condition_id"].toString().toLower() == market
+                    && row["token_id"].toString() == m_tokenId)
+                    insertPrint(row, &overlap);
+            }
+        }
+        m_tapeRender.stop();
+        emit tapeChanged();
+    });
+    emit tapeChanged();
+}
+
+bool OrderBook::Print::matches(const Print &other) const
+{
+    // REST has block seconds and WS has matching-engine milliseconds.
+    // Hash alone is insufficient: several prices/sizes can settle together.
+    if (side != other.side || std::abs(size - other.size) > 0.0000005
+        || std::abs(price - other.price) > 0.0000005) return false;
+    if (!hash.isEmpty() && !other.hash.isEmpty()) return hash == other.hash;
+    return time / 1000 == other.time / 1000;
+}
+
+void OrderBook::insertPrint(const QJsonObject &row, QList<Print> *overlap)
+{
+    constexpr int limit = 200;
+    const auto value = row["timestamp"];
+    qint64 time = value.isString() ? value.toString().toLongLong() : value.toInteger();
+    if (time >= 1'000'000'000LL && time < 10'000'000'000LL) time *= 1000;
+    const auto side = row["side"].toString();
+    const double price = number(row["price"]), size = number(row["size"]);
+    if (time < 1'000'000'000'000LL || time >= 10'000'000'000'000LL
+        || !(price > 0 && price < 1 && size > 0) || (side != "BUY" && side != "SELL")) return;
+    const Print fill{time, price, size, side, row["transaction_hash"].toString().toLower(), !overlap};
+    if (overlap) {
+        for (qsizetype i = 0; i < overlap->size(); ++i) {
+            if (fill.matches(overlap->at(i))) {
+                overlap->removeAt(i);
+                return;
+            }
+        }
+    } else {
+        qsizetype history = -1;
+        for (qsizetype i = 0; i < m_prints.size(); ++i) {
+            const auto &old = m_prints.at(i);
+            if (!fill.matches(old)) continue;
+            if (!old.live && history < 0) history = i;
+            // Do not collapse anonymous prints at the same millisecond.
+            if (old.live && old.time == time && !fill.hash.isEmpty() && old.hash == fill.hash) return;
+        }
+        if (history >= 0) {
+            m_prints.removeAt(history);
+            m_tape.removeAt(history);
+        }
+    }
+
+    // The API is newest-first within a second. For equal WS timestamps the
+    // last arrival goes on top. Only build a view map for a new print.
+    qsizetype pos = 0;
+    while (pos < m_prints.size() && (m_prints.at(pos).time > time
+           || (overlap && m_prints.at(pos).time == time))) ++pos;
+    if (pos >= limit) return;
+    m_prints.insert(pos, fill);
+    m_tape.insert(pos, QVariantMap{{"timestamp", time}, {"price", price}, {"size", size}, {"side", side}});
+    if (m_prints.size() > limit) {
+        m_prints.removeLast();
+        m_tape.removeLast();
+    }
+    if (!overlap && !m_tapeRender.isActive()) m_tapeRender.start();
 }
 
 bool OrderBook::applyChanges(const QJsonArray &changes)

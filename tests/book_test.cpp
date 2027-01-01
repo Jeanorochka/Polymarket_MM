@@ -58,6 +58,22 @@ QString snapshot(const QString &token, int middle = 523)
     return QString::fromUtf8(QJsonDocument(QJsonArray{book}).toJson(QJsonDocument::Compact));
 }
 
+// Exercise the real market-channel parser and QML bindings, including batches
+// containing several executions in the same second.
+QString tapePrints(const QString &token, int middle, int count, qint64 latest, bool lastBuy)
+{
+    QJsonArray events;
+    for (int i = count - 1; i >= 0; --i) {
+        const bool buy = ((i * 3) % 13 < 7) == lastBuy;
+        const int price = middle + (buy ? 1 : -1) - (i / 6) % 3;
+        const double size = 10 + (i * 127 + middle) % 475 + (i % 3 ? 0. : .25);
+        events.append(QJsonObject{{"event_type", "last_trade_price"}, {"asset_id", token},
+            {"price", QString::number(price / 1000., 'f', 3)}, {"size", QString::number(size)},
+            {"side", buy ? "BUY" : "SELL"}, {"timestamp", QString::number(latest - i * 780)}});
+    }
+    return QString::fromUtf8(QJsonDocument(events).toJson(QJsonDocument::Compact));
+}
+
 QQuickItem *itemByName(QQuickItem *root, const QString &name)
 {
     if (root->objectName() == name)
@@ -1021,7 +1037,7 @@ for line in sys.stdin:
             QTest::keyClick(window, Qt::Key_V, Qt::ControlModifier);
         };
         capture(window, "empty");
-        paste("https://polymarket.com/event/test/lower");
+        paste("https://polymarket.com/event/bitcoin/lower");
         QTRY_VERIFY(session.loading());
         QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
         paste("https://polymarket.com/event/ethereum/above");
@@ -1074,6 +1090,48 @@ for line in sys.stdin:
         QVERIFY(itemByName(right, "depthList")->isVisible());
         QVERIFY(itemByName(get("leftMarket"), "depthList")->isVisible());
         capture(window, "pair");
+
+        auto *left = get("leftMarket");
+        auto *tapeA = itemByName(left, "tradeTape");
+        auto *tapeB = itemByName(right, "tradeTape");
+        QVERIFY(tapeA && tapeB && tapeA != tapeB);
+        auto dockedRight = [](QQuickItem *pane, QQuickItem *tape) {
+            auto *ladder = itemByName(pane, "depthList");
+            if (!ladder || !ladder->isVisible() || !tape->isVisible() || !tape->property("sideDock").toBool())
+                return false;
+            const auto depth = ladder->mapRectToItem(pane, ladder->boundingRect());
+            const auto trades = tape->mapRectToItem(pane, tape->boundingRect());
+            return depth.width() > 0 && trades.width() > 0 && trades.left() >= depth.right()
+                && trades.right() <= pane->width() + 1 && trades.height() >= depth.height();
+        };
+        auto tapeCount = [](QQuickItem *tape) {
+            auto *list = itemByName(tape, "tapeList");
+            return list ? list->property("count").toInt() : -1;
+        };
+        QTRY_VERIFY(dockedRight(left, tapeA) && dockedRight(right, tapeB));
+        const auto latest = QDateTime::currentMSecsSinceEpoch();
+        book.handleMessage(tapePrints("21", 523, 32, latest - 1500, false));
+        second.book.handleMessage(tapePrints("92", 386, 30, latest - 700, false));
+        QTRY_COMPARE(tapeCount(tapeA), 32);
+        QTRY_COMPARE(tapeCount(tapeB), 30);
+        click(itemByName(tapeA, "tapePause"));
+        QTRY_VERIFY(tapeA->property("paused").toBool());
+        book.handleMessage(tapePrints("21", 523, 1, latest, true));
+        QTRY_COMPARE(book.lastPrice(), 0.524);
+        QTRY_COMPARE(book.tape().size(), 33);
+        QCOMPARE(tapeCount(tapeA), 32);
+        QVERIFY(!tapeB->property("paused").toBool());
+        click(itemByName(tapeA, "tapePause"));
+        QTRY_COMPARE(tapeCount(tapeA), 33);
+        QCOMPARE(tapeCount(tapeB), 30);
+        click(itemByName(tapeB, "tapeToggle"));
+        QTRY_VERIFY(tapeB->property("collapsed").toBool());
+        QVERIFY(!tapeA->property("collapsed").toBool());
+        click(itemByName(tapeB, "tapeToggle"));
+        QTRY_VERIFY(!tapeB->property("collapsed").toBool());
+        window->resize(1720, 900);
+        QTRY_VERIFY(dockedRight(left, tapeA) && dockedRight(right, tapeB));
+        capture(window, "tapePair");
         QCOMPARE(get("section1")->property("text").toString(), "Мои сделки");
         QCOMPARE(get("section2")->property("text").toString(), "Сканер");
         click(get("pairVisibility"));
@@ -1084,9 +1142,15 @@ for line in sys.stdin:
         QCOMPARE(second.book.tokenId(),"92");
         QCOMPARE(pair.historyCount(), 2016);
         QCOMPARE(pair.liveCount(), 80);
+        window->resize(1050, 800);
+        QTRY_VERIFY(dockedRight(left, tapeA) && !tapeB->isVisible());
+        QCOMPARE(tapeCount(tapeA), 33);
+        capture(window, "tapeSingle");
+        window->resize(1440, 840);
         capture(window,"single");
         click(get("pairVisibility"));
         QTRY_VERIFY(right->isVisible() && get("spreadChart")->isVisible());
+        QTRY_COMPARE(tapeCount(tapeB), 30);
         QCOMPARE(pair.historyCount(),2016);
         click(get("section1"));
         QTRY_VERIFY(window->property("historyActive").toBool() && !trading.allOrders());
@@ -1242,6 +1306,7 @@ for line in sys.stdin:
         QCOMPARE(get("marketUrlB")->property("text").toString(), second.session.activeLink());
         click(get("pairVisibility"));
         QTRY_VERIFY(!right->isVisible());
+        QTRY_COMPARE(tapeCount(tapeA), 0);
         auto hostByLeg = [](int leg) -> QQuickWindow * {
             for (auto *w : QGuiApplication::topLevelWindows())
                 if (w->isVisible() && w->objectName() == "bookWindow" + QString::number(leg))
@@ -1271,6 +1336,12 @@ for line in sys.stdin:
         session.selectOutcome(0);
         QCOMPARE(firstSession->asset(),"32");
         QCOMPARE(book.tokenId(),"31");
+        auto *childBook = qobject_cast<OrderBook *>(child("windowMarket2")->property("book").value<QObject *>());
+        auto *childTape = child("tradeTape");
+        QVERIFY(childBook && childTape && childTape->isVisible());
+        childBook->handleMessage(tapePrints("32", 523, 7, latest, true));
+        QTRY_COMPARE(tapeCount(childTape), 7);
+        QCOMPARE(tapeCount(tapeA), 0);
         capture(firstHost,"standalone");
         pressIn(firstHost, "orderButton");
         QTRY_COMPARE(trading.activeLeg(), 2);
@@ -1281,6 +1352,7 @@ for line in sys.stdin:
         QTRY_VERIFY(!window->property("dialogVisible").toBool());
         pressIn(firstHost,"outcome0");
         QCOMPARE(firstSession->asset(),"31");
+        QTRY_COMPARE(tapeCount(childTape), 0);
         pressIn(firstHost,"outcome1");
         QCOMPARE(firstSession->asset(),"32");
         for (int i = 1; i < 30; ++i) {

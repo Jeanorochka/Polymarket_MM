@@ -21,6 +21,9 @@ class OrderBook : public QObject
     Q_PROPERTY(bool hasSnapshot READ hasSnapshot NOTIFY bookChanged)
     Q_PROPERTY(QVariantList bids READ bids NOTIFY bookChanged)
     Q_PROPERTY(QVariantList asks READ asks NOTIFY bookChanged)
+    Q_PROPERTY(QVariantList tape READ tape NOTIFY tapeChanged)
+    Q_PROPERTY(bool tapeLoading READ tapeLoading NOTIFY tapeChanged)
+    Q_PROPERTY(bool tapeHistoryFailed READ tapeHistoryFailed NOTIFY tapeChanged)
     Q_PROPERTY(double bestBid READ bestBid NOTIFY bookChanged)
     Q_PROPERTY(double bestAsk READ bestAsk NOTIFY bookChanged)
     Q_PROPERTY(double tickCents READ tickCents NOTIFY bookChanged)
@@ -46,6 +49,9 @@ public:
     bool hasSnapshot() const { return m_updatedAt.isValid(); }
     const QVariantList &bids() const { return m_bids; }
     const QVariantList &asks() const { return m_asks; }
+    const QVariantList &tape() const { return m_tape; }
+    bool tapeLoading() const { return m_tapeReply != nullptr; }
+    bool tapeHistoryFailed() const { return m_tapeHistoryFailed; }
     double bestBid() const { return m_bestBid; }
     double bestAsk() const { return m_bestAsk; }
     double tickCents() const { return qMax(0, m_tick) / 100.; }
@@ -59,9 +65,11 @@ signals:
     void tokenIdChanged();
     void statusChanged();
     void bookChanged();
+    void tapeChanged();
 
 private:
     friend class OrderBookTest;
+    friend class TapeTest;
     void setStatus(const QString &state, const QString &message);
     void openStream();
     void closeStream();
@@ -74,6 +82,17 @@ private:
     bool applyChanges(const QJsonArray &changes);
     void publish();
 
+    struct Print {
+        qint64 time;
+        double price, size;
+        QString side, hash;
+        bool live;
+        bool matches(const Print &other) const;
+    };
+    void requestTape(const QString &market);
+    void cancelTape();
+    void insertPrint(const QJsonObject &row, QList<Print> *overlap = nullptr);
+
     QString m_tokenId;
     QString m_state = QStringLiteral("idle");
     QString m_message;
@@ -83,6 +102,13 @@ private:
     QTimer m_heartbeat, m_watchdog, m_retry, m_poll, m_render;
     int m_retryMs = 1000;
     bool m_streamReady = false;
+
+    // A snapshot can seed the public history, but never counts as a fill.
+    QNetworkReply *m_tapeReply = nullptr;
+    bool m_needTape = true, m_tapeHistoryFailed = false;
+    QTimer m_tapeRender;
+    QList<Print> m_prints;
+    QVariantList m_tape;
 
     // The stream and the UI update at different rates. Apply every event to
     // the maps, then publish both ladders together, best price first.

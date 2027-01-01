@@ -258,22 +258,47 @@ ColumnLayout {
             compact: width < 620
         }
     }
-    Book {
-        objectName: "book" + view.letter
+    Item {
+        id: workspace
         visible: view.activeMarket
-        book: view.book
-        trading: view.trading
-        holdingsModel: view.holdingsModel
-        leg: view.leg
-        compact: width < 560
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumWidth: 0
         Layout.minimumHeight: 0
-        onLevelChosen: (side, cents) => {
-            if (view.session.error || link.text !== view.session.activeLink) view.revert()
-            else if (!view.session.loading) view.orderRequested(side, cents)
+        // Reflow the same two views when the eye toggles or the window shrinks.
+        // Selection, scroll position and a paused tape stay with their market.
+        readonly property int gap: width < 550 ? 6 : width < 800 ? 10 : 16
+        readonly property int tapeWidth: tape.collapsed ? 32 :
+            Math.max(204, Math.min(370, Math.round(width * (width < 800 ? 0.408 : 0.35))))
+        readonly property int tapeHeight: tape.collapsed ? 34 : height < 264 ? 59 :
+            Math.max(82, Math.min(235, Math.round(height * 0.38), height - 196))
+
+        Book {
+            objectName: "book" + view.letter
+            width: Math.max(0, workspace.width - (tape.sideDock ? workspace.tapeWidth + workspace.gap : 0))
+            height: Math.max(0, workspace.height - (tape.sideDock ? 0 : workspace.tapeHeight + workspace.gap))
+            book: view.book
+            trading: view.trading
+            holdingsModel: view.holdingsModel
+            leg: view.leg
+            compact: width < 560
+            onLevelChosen: (side, cents) => {
+                if (view.session.error || link.text !== view.session.activeLink) view.revert()
+                else if (!view.session.loading) view.orderRequested(side, cents)
+            }
+            onOrdersRequested: view.ordersRequested()
         }
-        onOrdersRequested: view.ordersRequested()
+        TradeTape {
+            id: tape
+            objectName: "tradeTape"
+            book: view.book
+            accent: view.accent
+            caption: view.letter + " · " + (view.session.outcomes[view.session.outcomeIndex] || "")
+            sideDock: workspace.width >= 462
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            width: sideDock ? workspace.tapeWidth : workspace.width
+            height: sideDock ? workspace.height : workspace.tapeHeight
+        }
     }
 }
