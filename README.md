@@ -14,7 +14,14 @@ In this mode, the **0/30** button opens the current book in a separate window. O
 
 Each book has its own **trade tape**. The eye keeps tape A visible. A separate window follows its own selected outcome. Green rows show buys and red rows show sells for the selected outcome. Times are local. Click **Ⅱ** or scroll to inspect a trade, then click **▷** to return to the latest trades. The book keeps updating during a pause.
 
+![Order book A and the trade tape in single-book mode with sample data](docs/tape-en.png)
+
+<details>
+<summary>Main window and two separate order books</summary>
+
 ![One book in the main window and two separate windows with sample data](docs/books-en.png)
+
+</details>
 
 <details>
 <summary>Two books with log spread, live correlation and historical correlation</summary>
